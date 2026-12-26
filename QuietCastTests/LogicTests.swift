@@ -547,7 +547,7 @@ private final class FixtureHTTPServer {
 
     init(body: Data, status: Int = 200, contentEncoding: String? = nil) throws {
         let socket = Server()
-        socket.start(body: body, status: status, contentEncoding: contentEncoding)
+        try socket.start(body: body, status: status, contentEncoding: contentEncoding)
         server = socket
         url = "http://127.0.0.1:\(socket.port)/feed.xml"
     }
@@ -557,31 +557,47 @@ private final class FixtureHTTPServer {
     }
 }
 
+private enum FixtureHTTPServerError: Error {
+    case socketFailed
+    case bindFailed
+    case listenFailed
+}
+
 private final class Server {
     private var fd: Int32 = -1
     private var client: Int32 = -1
     private(set) var port: UInt16 = 0
-    private var running = true
-    private(set) var lastRequest = ""
+    private let lock = NSLock()
+    private var storedRequest = ""
 
-    func start(body: Data, status: Int, contentEncoding: String? = nil) {
+    var lastRequest: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedRequest
+    }
+
+    func start(body: Data, status: Int, contentEncoding: String? = nil) throws {
+        ignoreSIGPIPE()
 #if canImport(Glibc)
         fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
 #else
         fd = socket(AF_INET, SOCK_STREAM, 0)
 #endif
+        guard fd >= 0 else { throw FixtureHTTPServerError.socketFailed }
         var option: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &option, socklen_t(MemoryLayout<Int32>.size))
+        setSocketTimeouts(fd)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         address.sin_port = 0
-        withUnsafePointer(to: &address) { pointer in
+        let bindResult = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { raw in
-                _ = bind(fd, raw, socklen_t(MemoryLayout<sockaddr_in>.size))
+                bind(fd, raw, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
-        _ = listen(fd, 1)
+        guard bindResult == 0 else { throw FixtureHTTPServerError.bindFailed }
+        guard listen(fd, 1) == 0 else { throw FixtureHTTPServerError.listenFailed }
         var bound = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         withUnsafeMutablePointer(to: &bound) { pointer in
@@ -602,7 +618,9 @@ private final class Server {
         """
         let payload = Data(header.utf8) + body
         let listenFD = fd
+        let ready = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
+            ready.signal()
             var clientAddress = sockaddr_in()
             var clientLength = socklen_t(MemoryLayout<sockaddr_in>.size)
             let accepted = withUnsafeMutablePointer(to: &clientAddress) { pointer in
@@ -610,24 +628,54 @@ private final class Server {
                     accept(listenFD, raw, &clientLength)
                 }
             }
+            self.lock.lock()
             self.client = accepted
+            self.lock.unlock()
             guard accepted >= 0 else { return }
+            self.setSocketTimeouts(accepted)
+            self.disableSIGPIPE(accepted)
             var buffer = [UInt8](repeating: 0, count: 2048)
             let bytesRead = read(accepted, &buffer, buffer.count)
             if bytesRead > 0 {
-                self.lastRequest = String(decoding: buffer.prefix(bytesRead), as: UTF8.self)
+                self.lock.lock()
+                self.storedRequest = String(decoding: buffer.prefix(bytesRead), as: UTF8.self)
+                self.lock.unlock()
             }
             payload.withUnsafeBytes { raw in
                 _ = write(accepted, raw.baseAddress, raw.count)
             }
             close(accepted)
         }
-        Thread.sleep(forTimeInterval: 0.05)
+        _ = ready.wait(timeout: .now() + 2)
     }
 
     func stop() {
-        running = false
-        if client >= 0 { close(client) }
-        if fd >= 0 { close(fd) }
+        lock.lock()
+        let currentClient = client
+        let currentFD = fd
+        client = -1
+        fd = -1
+        lock.unlock()
+        if currentClient >= 0 { close(currentClient) }
+        if currentFD >= 0 { close(currentFD) }
+    }
+
+    private func setSocketTimeouts(_ socket: Int32) {
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    private func disableSIGPIPE(_ socket: Int32) {
+#if canImport(Darwin)
+        var option: Int32 = 1
+        setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &option, socklen_t(MemoryLayout<Int32>.size))
+#endif
+    }
+
+    private func ignoreSIGPIPE() {
+#if canImport(Darwin)
+        signal(SIGPIPE, SIG_IGN)
+#endif
     }
 }

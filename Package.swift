@@ -54,6 +54,7 @@ let package = Package(
             name: "QuietCastTests",
             dependencies: ["QuietCastLogic"],
             path: "QuietCastTests",
+            exclude: ["Info.plist"],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]
