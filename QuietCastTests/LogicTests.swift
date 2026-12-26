@@ -565,7 +565,11 @@ private final class Server {
     private(set) var lastRequest = ""
 
     func start(body: Data, status: Int, contentEncoding: String? = nil) {
+#if canImport(Glibc)
         fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+#else
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+#endif
         var option: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &option, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
