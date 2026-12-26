@@ -61,8 +61,6 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: QuietCastTests
-        excludes:
-          - Info.plist
     dependencies:
       - package: QuietCast
         product: QuietCastLogic
@@ -70,7 +68,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.quietcast.QuietCastTests
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: QuietCastTests/Info.plist
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         # Logic tests import QuietCastLogic; they do not need the app as TEST_HOST.
