@@ -633,6 +633,7 @@ final class AudioPlayer {
 extension AppSettings {
     /// Point preference changes at playback and the system volume cap.
     /// Called once at launch. The closures run only after a setting actually changes.
+    @MainActor
     func connectPlaybackReactions() {
         reactions.clampOutputVolume = { AudioPlayer.shared.clampOutputToMaxVolume() }
         reactions.applyPlaybackRate = { AudioPlayer.shared.applyPlaybackRate() }
